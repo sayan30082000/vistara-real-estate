@@ -1,0 +1,8 @@
+node_modules
+dist
+
+# Reference photos used while designing (not ours to publish)
+references/
+
+# Local tool settings
+.claude/
