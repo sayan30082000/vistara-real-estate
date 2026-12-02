@@ -1,6 +1,42 @@
-# Vistara website
+# Vistara
 
-Vite + Three.js. `npm run dev -- --port 5196`, `npm run build` (output in `dist/`).
+**Live site: https://sayan30082000.github.io/vistara-real-estate/**
+
+Website for Vistara, a company that designs, builds and sells mid-rise apartment buildings.
+The hero is a 3D drone view: as you scroll, an apartment building goes up from bare ground to
+a finished, lit building at dusk, with one headline per construction stage.
+
+## What's on the page
+
+- **Hero:** scroll-driven 3D build in five stages (site preparation, foundation, structure,
+  facade, handover), with a timeline you can scrub or click.
+- **Our buildings:** three projects with 3D renders, a front elevation drawing and their progress.
+- **Homes for sale at Hillcrest:** filterable list with prices and an "Ask to see" link.
+- **How buying works:** four steps and the payment schedule.
+- **Book a site visit:** form with validation.
+
+Projects, homes, prices, address and phone are placeholders until real details are added.
+
+## Built with
+
+- [Vite](https://vitejs.dev/) 6 and plain JavaScript
+- [Three.js](https://threejs.org/) 0.170 for the 3D scene (procedural, no model files)
+
+## Run it locally
+
+```bash
+npm install
+npm run dev -- --port 5196
+```
+
+Then open http://localhost:5196. `npm run build` writes the site to `dist/`.
+
+## Deploying
+
+Every push to `main` runs `.github/workflows/pages.yml`, which builds the site and publishes it
+to the `gh-pages` branch. GitHub Pages serves that branch at the live link above. The build uses
+the base path `/vistara-real-estate/` there (`PAGES_BASE_PATH` in `vite.config.js`); everywhere
+else the site lives at the root.
 
 ## Pictures of the buildings
 
@@ -19,3 +55,9 @@ photos: [
 
 The 3D renders live in `public/renders/` and are made by `node scripts/render-stills.mjs`
 (with the dev server running on port 5196).
+
+## Changing the text
+
+- Hero headline per stage: `STORY` in `src/main.js`.
+- Stage names on the timeline: `STAGES` in `src/scene.js`.
+- Projects and homes: `projects` and `homes` in `src/main.js`.

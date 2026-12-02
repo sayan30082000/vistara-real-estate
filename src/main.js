@@ -315,6 +315,8 @@ function elevation({ floors, bays, built, state: st }) {
 }
 
 const TAG = { photo: 'Photo', render: '3D render', drawing: 'Drawing' };
+// Picture paths are written from the site root; this adds the base path (e.g. /vistara-real-estate/ on GitHub Pages).
+const asset = (path) => import.meta.env.BASE_URL + path.replace(/^\//, '');
 
 function views(p) {
   return [
@@ -326,7 +328,7 @@ function views(p) {
 
 function viewBody(p, v) {
   if (v.kind === 'drawing') return `<div class="drawing">${elevation(p)}</div>`;
-  return `<img src="${v.src}" alt="${v.alt}" width="1600" height="1200" loading="lazy" decoding="async" />`;
+  return `<img src="${asset(v.src)}" alt="${v.alt}" width="1600" height="1200" loading="lazy" decoding="async" />`;
 }
 
 document.getElementById('project-list').innerHTML = projects
@@ -350,7 +352,7 @@ document.getElementById('project-list').innerHTML = projects
         ${vs
           .map(
             (v, i) => `<button type="button" class="thumb" data-view="${i}" aria-pressed="${i === 0}" aria-label="${TAG[v.kind]}: ${v.caption}">
-          ${v.kind === 'drawing' ? '<span class="thumb-drawing" aria-hidden="true">Drawing</span>' : `<img src="${v.src}" alt="" width="160" height="120" loading="lazy" decoding="async" />`}
+          ${v.kind === 'drawing' ? '<span class="thumb-drawing" aria-hidden="true">Drawing</span>' : `<img src="${asset(v.src)}" alt="" width="160" height="120" loading="lazy" decoding="async" />`}
         </button>`,
           )
           .join('')}
