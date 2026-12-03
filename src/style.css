@@ -991,8 +991,11 @@ html.dusk .hero .btn-primary {
 }
 
 /* Live 3D view */
+/* Studio backdrop behind the turntable */
 .view[data-kind='live'] {
-  background: radial-gradient(80% 80% at 50% 40%, #24323c, #121b21);
+  background:
+    radial-gradient(60% 45% at 50% 78%, rgba(242, 169, 0, 0.1), transparent 70%),
+    radial-gradient(90% 90% at 50% 30%, #2a3a45, #10181d 75%);
 }
 .view[data-kind='live'] .view-tag {
   background: var(--hivis);
@@ -1006,11 +1009,13 @@ html.dusk .hero .btn-primary {
   height: 100%;
   display: block;
 }
+/* The first render only stands in when the browser has no WebGL. */
 .live-poster {
   object-fit: cover;
-  filter: blur(6px) brightness(0.7);
-  transform: scale(1.04);
-  transition: opacity 0.8s;
+  opacity: 0;
+}
+.no-webgl .live-poster {
+  opacity: 1;
 }
 .live-canvas {
   cursor: grab;
@@ -1027,13 +1032,6 @@ html.dusk .hero .btn-primary {
 }
 .is-live .live-canvas {
   opacity: 1;
-}
-.is-live .live-poster {
-  opacity: 0;
-}
-.no-webgl .live-poster {
-  filter: none;
-  transform: none;
 }
 .no-webgl .live-bar,
 .no-webgl .live-hint {

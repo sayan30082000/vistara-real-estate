@@ -1,4 +1,5 @@
 import { createConstructionScene, STAGES } from './scene.js';
+import { createBuildingModel } from './showcase.js';
 
 const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches;
 
@@ -229,7 +230,7 @@ const projects = [
     bays: 6,
     homes: 32,
     built: 1,
-    p3d: 1, // where the live 3D build stops: 0 bare ground .. 1 finished at dusk
+    model: 'penthouse', // 3D model design in src/showcase.js: penthouse, tower or terraced
     stage: 'Completed in June 2025',
     status: 'Sold out. Two resale homes listed by owners.',
     action: null,
@@ -248,7 +249,7 @@ const projects = [
     bays: 7,
     homes: 48,
     built: 0.64,
-    p3d: 0.47,
+    model: 'tower',
     stage: 'Structure stage, 64% built',
     status: 'Handover in September 2027. 6 homes left.',
     action: { href: '#homes', label: 'See homes at Hillcrest' },
@@ -266,7 +267,7 @@ const projects = [
     bays: 5,
     homes: 18,
     built: 0,
-    p3d: 0.05,
+    model: 'terraced',
     stage: 'Permits approved, ground breaks in March 2027',
     status: 'Prices published in January. Registered buyers see them first.',
     action: { href: '#visit', label: 'Register interest' },
@@ -324,7 +325,7 @@ const isShot = document.documentElement.classList.contains('shot');
 
 function views(p) {
   return [
-    ...(isShot ? [] : [{ kind: 'live', caption: `${p.name} in 3D. Drag to turn it; the slider runs the build.` }]),
+    ...(isShot ? [] : [{ kind: 'live', caption: `${p.name} as a 3D model. Drag to turn it; the slider builds it floor by floor.` }]),
     ...p.photos.map((v) => ({ ...v, kind: 'photo' })),
     ...p.renders.map((v) => ({ ...v, kind: 'render' })),
     { kind: 'drawing', caption: `Front elevation, ${p.floors} floors` },
@@ -338,13 +339,13 @@ function liveBody(p, pi) {
     <canvas class="live-canvas" tabindex="0" role="img" aria-label="3D model of ${p.name}, ${p.floors} floors. Drag or use the arrow keys to turn it."></canvas>
     <span class="live-hint" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 12h16M4 12l4-4M4 12l4 4M20 12l-4-4M20 12l-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Drag to turn</span>
     <div class="live-bar">
-      <button type="button" class="live-play" data-play="${pi}"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg><span>${p.state === 'done' ? 'Replay the build' : 'Watch it finish'}</span></button>
-      <label class="live-scrub" style="--today:${pct(p.p3d)}%">
+      <button type="button" class="live-play" data-play="${pi}"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg><span>${p.state === 'done' ? 'Replay the build' : 'See it finished'}</span></button>
+      <label class="live-scrub" style="--today:${pct(p.built)}%">
         <span class="sr-only">Build progress of ${p.name}</span>
         <input type="range" min="0" max="100" step="1" value="0" data-scrub="${pi}" />
         ${p.state === 'done' ? '' : '<span class="live-today" aria-hidden="true">Today</span>'}
       </label>
-      <output class="live-read" data-read="${pi}">Site · 0%</output>
+      <output class="live-read" data-read="${pi}">Plans only</output>
     </div>`;
 }
 
@@ -409,7 +410,8 @@ projectList.innerHTML = projects
   .join('');
 
 /*
- * Live 3D: each card runs its own small copy of the hero scene, with that building's floor count.
+ * Live 3D: each card shows its building as a scale model on a turntable (src/showcase.js), with
+ * its own design and floor count; floors not built yet stand as an outline.
  * It is made when the card comes near the screen and thrown away when it is far, so only one or
  * two run at once. The first time a card is on screen, its building goes up to where it is today.
  */
@@ -427,7 +429,7 @@ const live = projects.map((p, pi) => {
     scene: null,
     seen: false,
     inView: false,
-    value: 0, // build progress shown, 0..1
+    value: 0, // share of floors built, 0..1
     tween: null,
   };
 });
@@ -436,8 +438,9 @@ function showValue(c) {
   if (!c.scrub) return;
   c.scrub.value = String(pct(c.value));
   c.scrub.style.setProperty('--fill', `${c.value * 100}%`);
-  c.read.textContent = c.value >= 0.995 ? 'Finished' : `${STAGES[stageAt(c.value)].short} · ${pct(c.value)}%`;
-  if (c.p.state !== 'done') c.play.textContent = c.value >= 0.995 ? 'Back to today' : 'Watch it finish';
+  const floorsUp = Math.floor(c.value * c.p.floors + 1e-6);
+  c.read.textContent = c.value >= 0.995 ? 'Finished' : floorsUp ? `${floorsUp} of ${c.p.floors} floors` : 'Plans only';
+  if (c.p.state !== 'done') c.play.textContent = c.value >= 0.995 ? 'Back to today' : 'See it finished';
   c.scene?.setProgress(c.value);
 }
 
@@ -478,7 +481,8 @@ function syncActive(c) {
 function makeScene(c) {
   if (c.scene || !c.canvas) return;
   try {
-    c.scene = createConstructionScene(c.canvas, { reducedMotion, floors: c.p.floors, viewer: true });
+    const { floors, bays, model: shape, state } = c.p;
+    c.scene = createBuildingModel(c.canvas, { floors, bays, shape, state, seed: projects.indexOf(c.p) + 1 }, { reducedMotion });
     c.view.classList.add('is-live');
     showValue(c);
     syncActive(c);
@@ -519,7 +523,7 @@ if (!isShot) {
         c.inView = e.isIntersecting;
         if (e.intersectionRatio >= 0.35 && !c.seen) {
           c.seen = true;
-          buildTo(c, c.p.p3d, 0);
+          buildTo(c, c.p.built, 0);
         }
         syncActive(c);
       }),
@@ -552,7 +556,7 @@ projectList.addEventListener('click', (e) => {
     const c = live[Number(play.dataset.play)];
     c.seen = true;
     if (c.p.state === 'done') buildTo(c, 1, 0); // replay from bare ground
-    else buildTo(c, c.value >= 0.995 ? c.p.p3d : 1); // today -> finished -> back to today
+    else buildTo(c, c.value >= 0.995 ? c.p.built : 1); // today -> finished -> back to today
     return;
   }
   const btn = e.target.closest('.thumb');
