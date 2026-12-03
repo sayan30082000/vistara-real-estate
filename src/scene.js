@@ -56,7 +56,8 @@ const SHOT_LIGHT = num('light');
 const SHOT_FOV = num('fov');
 
 /* Building dimensions */
-const FLOORS = Math.round(Math.min(16, Math.max(4, num('floors') ?? 13)));
+const clampFloors = (n) => Math.round(Math.min(16, Math.max(4, n)));
+const DEFAULT_FLOORS = clampFloors(num('floors') ?? 13);
 const FH = 1.3; // floor-to-floor height
 const W = 12; // footprint width (x)
 const D = 8; // footprint depth (z)
@@ -65,13 +66,10 @@ const SLAB = 0.22;
 const GH = FH - SLAB;
 const FX = W / 2 + 0.22; // facade planes sit just outside the slab edges
 const FZ = D / 2 + 0.22;
-const TOP = BASE + FLOORS * FH;
 const STRUCT_A = 0.24;
 const STRUCT_B = 0.6;
 const FACADE_A = 0.6;
 const FACADE_B = 0.85;
-const FD = (STRUCT_B - STRUCT_A) / FLOORS;
-const FACD = (FACADE_B - FACADE_A) / FLOORS;
 
 /* Site */
 const PX = 11; // plot half-width
@@ -149,11 +147,21 @@ function grow(obj, k) {
   obj.scale.y = Math.max(k, 0.002);
 }
 
-export function createConstructionScene(canvas, { reducedMotion = false } = {}) {
+/*
+ * `viewer: true` turns the scene into a small building viewer (the cards in "Our buildings"):
+ * its own floor count, a camera that circles the building and can be dragged, lighter rendering.
+ */
+export function createConstructionScene(canvas, { reducedMotion = false, floors: floorCount, viewer = false } = {}) {
+  const FLOORS = floorCount ? clampFloors(floorCount) : DEFAULT_FLOORS;
+  const TOP = BASE + FLOORS * FH;
+  const FD = (STRUCT_B - STRUCT_A) / FLOORS;
+  const FACD = (FACADE_B - FACADE_A) / FLOORS;
+  const shot = SHOT_CAM && !viewer; // photo mode is for the hero scene only
+
   const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, powerPreference: 'high-performance' });
-  const small = Math.min(window.innerWidth, window.innerHeight) < 700;
+  const small = viewer || Math.min(window.innerWidth, window.innerHeight) < 700;
   // Stills render supersampled (1.5x) and the browser scales them down: smoother edges.
-  renderer.setPixelRatio(SHOT_CAM ? 1.5 : Math.min(window.devicePixelRatio, small ? 2 : 1.5));
+  renderer.setPixelRatio(shot ? 1.5 : Math.min(window.devicePixelRatio, viewer ? 1.5 : small ? 2 : 1.5));
   renderer.shadowMap.enabled = true;
   renderer.shadowMap.type = THREE.PCFSoftShadowMap;
   renderer.toneMapping = THREE.ACESFilmicToneMapping;
@@ -1204,9 +1212,14 @@ export function createConstructionScene(canvas, { reducedMotion = false } = {}) 
     renderer.setSize(w, h, false);
     camera.aspect = w / h;
     const portrait = camera.aspect < 0.9;
-    camera.fov = SHOT_FOV ?? (portrait ? 46 : 36);
+    camera.fov = viewer ? 30 : (shot ? SHOT_FOV : null) ?? (portrait ? 46 : 36);
     const hHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2)) * camera.aspect;
-    if (w >= 960) {
+    if (viewer) {
+      // Distance that fits the plot and the building (with the crane) in the frame, at any angle.
+      const vHalf = Math.tan(THREE.MathUtils.degToRad(camera.fov / 2));
+      const radius = Math.max(15, (TOP + 6) * 0.58);
+      fit = radius / Math.min(vHalf, hHalf);
+    } else if (w >= 960) {
       layout = 'wide';
       fit = Math.max(1, 18 / hHalf / 33);
     } else if (portrait) {
@@ -1232,6 +1245,37 @@ export function createConstructionScene(canvas, { reducedMotion = false } = {}) 
   let prevAz = null;
   let roll = 0;
   let prevTime = 0;
+
+  // Viewer orbit: automatic spin plus what the visitor has dragged.
+  let spin = 0;
+  let dragAz = 0;
+  let dragEl = 0;
+  let orbitAz = 0;
+  let orbitEl = 0;
+  let dragging = false;
+  let lastX = 0;
+  let lastY = 0;
+  const onDown = (e) => {
+    dragging = true;
+    lastX = e.clientX;
+    lastY = e.clientY;
+    canvas.setPointerCapture(e.pointerId);
+  };
+  const onMove = (e) => {
+    if (!dragging) return;
+    dragAz -= (e.clientX - lastX) * 0.4;
+    // Vertical drags scroll the page on touch screens, so only a mouse tilts the view.
+    if (e.pointerType === 'mouse') dragEl = THREE.MathUtils.clamp(dragEl + (e.clientY - lastY) * 0.25, -14, 38);
+    lastX = e.clientX;
+    lastY = e.clientY;
+  };
+  const onUp = () => (dragging = false);
+  if (viewer) {
+    canvas.addEventListener('pointerdown', onDown);
+    canvas.addEventListener('pointermove', onMove);
+    canvas.addEventListener('pointerup', onUp);
+    canvas.addEventListener('pointercancel', onUp);
+  }
 
   function update(p, time) {
     /* Site */
@@ -1311,7 +1355,7 @@ export function createConstructionScene(canvas, { reducedMotion = false } = {}) 
     });
 
     /* Light: midday sun to blue hour, sun setting behind the building */
-    const lp = SHOT_LIGHT ?? p;
+    const lp = (shot ? SHOT_LIGHT : null) ?? p;
     const dusk = easeInOut(seg(lp, 0.84, 1));
     sunDir.lerpVectors(SUN_DAY, SUN_DUSK, dusk).normalize();
     skyU.sunPosition.value.copy(sunDir);
@@ -1346,7 +1390,27 @@ export function createConstructionScene(canvas, { reducedMotion = false } = {}) 
     /* Drone: fly the path, hover in place, bank into turns */
     const dt = Math.min(0.1, Math.max(0.001, time - prevTime));
     prevTime = time;
-    if (SHOT_CAM) {
+    if (viewer) {
+      // Fly in from high and far, then circle slowly; dragging turns and tilts the view.
+      const intro = reducedMotion ? 1 : easeInOut(clamp01(time / 3.2));
+      if (!reducedMotion && !dragging) spin += dt * 4.5;
+      orbitAz += (spin + dragAz - orbitAz) * Math.min(1, dt * 6);
+      orbitEl += (dragEl - orbitEl) * Math.min(1, dt * 6);
+      const az = 28 + orbitAz - (1 - intro) * 50;
+      const el = THREE.MathUtils.clamp(lerp(46, 19, intro) + orbitEl, 4, 62);
+      const d = fit * lerp(1.45, 1, intro);
+      const azR = THREE.MathUtils.degToRad(az);
+      const elR = THREE.MathUtils.degToRad(el);
+      const ty = TOP * 0.4;
+      target.set(0, ty, 0);
+      camera.position.set(Math.sin(azR) * Math.cos(elR) * d, ty + Math.sin(elR) * d, Math.cos(azR) * Math.cos(elR) * d);
+      camera.lookAt(target);
+      camera.clearViewOffset();
+      scene.fog.near = d * 2.2;
+      scene.fog.far = d * 7;
+      return;
+    }
+    if (shot) {
       const [az, el, dist, ty] = SHOT_CAM;
       const azR = THREE.MathUtils.degToRad(az);
       const elR = THREE.MathUtils.degToRad(el);
@@ -1404,11 +1468,11 @@ export function createConstructionScene(canvas, { reducedMotion = false } = {}) 
     raf = requestAnimationFrame(frame);
     if (!active || document.hidden) return;
     // Photo mode: once the build position is set, render a few frames, then hold still.
-    if (SHOT_CAM && shotFrames >= 3) return;
+    if (shot && shotFrames >= 3) return;
     update(progress, clock.getElapsedTime());
     if (composer) composer.render();
     else renderer.render(scene, camera);
-    if (SHOT_CAM && progressSet && ++shotFrames === 3) document.documentElement.dataset.shotReady = '1';
+    if (shot && progressSet && ++shotFrames === 3) document.documentElement.dataset.shotReady = '1';
   }
   let shotFrames = 0;
   let progressSet = false;
@@ -1425,12 +1489,22 @@ export function createConstructionScene(canvas, { reducedMotion = false } = {}) 
     setFocus(v) {
       focus = clamp01(v);
     },
+    // Turn the viewer by some degrees (keyboard arrows).
+    turn(deg) {
+      dragAz += deg;
+    },
     dispose() {
       cancelAnimationFrame(raf);
       ro.disconnect();
+      canvas.removeEventListener('pointerdown', onDown);
+      canvas.removeEventListener('pointermove', onMove);
+      canvas.removeEventListener('pointerup', onUp);
+      canvas.removeEventListener('pointercancel', onUp);
       composer?.dispose();
       pmrem.dispose();
+      envTex?.dispose();
       renderer.dispose();
+      renderer.forceContextLoss();
     },
   };
 }

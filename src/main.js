@@ -229,6 +229,7 @@ const projects = [
     bays: 6,
     homes: 32,
     built: 1,
+    p3d: 1, // where the live 3D build stops: 0 bare ground .. 1 finished at dusk
     stage: 'Completed in June 2025',
     status: 'Sold out. Two resale homes listed by owners.',
     action: null,
@@ -247,6 +248,7 @@ const projects = [
     bays: 7,
     homes: 48,
     built: 0.64,
+    p3d: 0.47,
     stage: 'Structure stage, 64% built',
     status: 'Handover in September 2027. 6 homes left.',
     action: { href: '#homes', label: 'See homes at Hillcrest' },
@@ -264,6 +266,7 @@ const projects = [
     bays: 5,
     homes: 18,
     built: 0,
+    p3d: 0.05,
     stage: 'Permits approved, ground breaks in March 2027',
     status: 'Prices published in January. Registered buyers see them first.',
     action: { href: '#visit', label: 'Register interest' },
@@ -314,24 +317,52 @@ function elevation({ floors, bays, built, state: st }) {
   return out;
 }
 
-const TAG = { photo: 'Photo', render: '3D render', drawing: 'Drawing' };
+const TAG = { live: 'Live 3D', photo: 'Photo', render: '3D render', drawing: 'Drawing' };
 // Picture paths are written from the site root; this adds the base path (e.g. /vistara-real-estate/ on GitHub Pages).
 const asset = (path) => import.meta.env.BASE_URL + path.replace(/^\//, '');
+const isShot = document.documentElement.classList.contains('shot');
 
 function views(p) {
   return [
+    ...(isShot ? [] : [{ kind: 'live', caption: `${p.name} in 3D. Drag to turn it; the slider runs the build.` }]),
     ...p.photos.map((v) => ({ ...v, kind: 'photo' })),
     ...p.renders.map((v) => ({ ...v, kind: 'render' })),
     { kind: 'drawing', caption: `Front elevation, ${p.floors} floors` },
   ];
 }
 
-function viewBody(p, v) {
+const pct = (p) => Math.round(p * 100);
+function liveBody(p, pi) {
+  const poster = p.renders[0];
+  return `<img class="live-poster" src="${asset(poster.src)}" alt="${poster.alt}" width="1600" height="1200" loading="lazy" decoding="async" />
+    <canvas class="live-canvas" tabindex="0" role="img" aria-label="3D model of ${p.name}, ${p.floors} floors. Drag or use the arrow keys to turn it."></canvas>
+    <span class="live-hint" aria-hidden="true"><svg viewBox="0 0 24 24" width="16" height="16"><path d="M4 12h16M4 12l4-4M4 12l4 4M20 12l-4-4M20 12l-4 4" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/></svg>Drag to turn</span>
+    <div class="live-bar">
+      <button type="button" class="live-play" data-play="${pi}"><svg viewBox="0 0 24 24" width="14" height="14" aria-hidden="true"><path d="M7 4.5v15l12-7.5z" fill="currentColor"/></svg><span>${p.state === 'done' ? 'Replay the build' : 'Watch it finish'}</span></button>
+      <label class="live-scrub" style="--today:${pct(p.p3d)}%">
+        <span class="sr-only">Build progress of ${p.name}</span>
+        <input type="range" min="0" max="100" step="1" value="0" data-scrub="${pi}" />
+        ${p.state === 'done' ? '' : '<span class="live-today" aria-hidden="true">Today</span>'}
+      </label>
+      <output class="live-read" data-read="${pi}">Site · 0%</output>
+    </div>`;
+}
+
+function viewBody(p, v, pi) {
+  if (v.kind === 'live') return liveBody(p, pi);
   if (v.kind === 'drawing') return `<div class="drawing">${elevation(p)}</div>`;
   return `<img src="${asset(v.src)}" alt="${v.alt}" width="1600" height="1200" loading="lazy" decoding="async" />`;
 }
 
-document.getElementById('project-list').innerHTML = projects
+function thumbBody(p, v) {
+  if (v.kind === 'live')
+    return '<span class="thumb-live" aria-hidden="true"><svg viewBox="0 0 24 24" width="18" height="18"><path d="M12 3l8 4.5v9L12 21l-8-4.5v-9z M12 12l8-4.5 M12 12v9 M12 12L4 7.5" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round"/></svg>3D</span>';
+  if (v.kind === 'drawing') return '<span class="thumb-drawing" aria-hidden="true">Drawing</span>';
+  return `<img src="${asset(v.src)}" alt="" width="160" height="120" loading="lazy" decoding="async" />`;
+}
+
+const projectList = document.getElementById('project-list');
+projectList.innerHTML = projects
   .map((p, pi) => {
     const vs = views(p);
     return `
@@ -341,7 +372,7 @@ document.getElementById('project-list').innerHTML = projects
         ${vs
           .map(
             (v, i) => `<div class="view" data-kind="${v.kind}"${i ? ' hidden' : ''}>
-          ${viewBody(p, v)}
+          ${viewBody(p, v, pi)}
           <span class="view-tag">${TAG[v.kind]}</span>
         </div>`,
           )
@@ -352,16 +383,17 @@ document.getElementById('project-list').innerHTML = projects
         ${vs
           .map(
             (v, i) => `<button type="button" class="thumb" data-view="${i}" aria-pressed="${i === 0}" aria-label="${TAG[v.kind]}: ${v.caption}">
-          ${v.kind === 'drawing' ? '<span class="thumb-drawing" aria-hidden="true">Drawing</span>' : `<img src="${asset(v.src)}" alt="" width="160" height="120" loading="lazy" decoding="async" />`}
+          ${thumbBody(p, v)}
         </button>`,
           )
           .join('')}
       </div>
     </figure>
     <div class="project-info">
+      <p class="project-n" aria-hidden="true">${String(pi + 1).padStart(2, '0')}<span> / ${String(projects.length).padStart(2, '0')}</span></p>
       <h3>${p.name}</h3>
       <p class="place">${p.place}</p>
-      <div class="progress" role="img" aria-label="${Math.round(p.built * 100)}% built">
+      <div class="progress" role="img" aria-label="${pct(p.built)}% built">
         <span style="width:${p.built * 100}%"></span>
       </div>
       <p class="stage">${p.stage}</p>
@@ -376,15 +408,162 @@ document.getElementById('project-list').innerHTML = projects
   })
   .join('');
 
-document.getElementById('project-list').addEventListener('click', (e) => {
+/*
+ * Live 3D: each card runs its own small copy of the hero scene, with that building's floor count.
+ * It is made when the card comes near the screen and thrown away when it is far, so only one or
+ * two run at once. The first time a card is on screen, its building goes up to where it is today.
+ */
+const easeInOut = (t) => (t < 0.5 ? 4 * t * t * t : 1 - Math.pow(-2 * t + 2, 3) / 2);
+const live = projects.map((p, pi) => {
+  const gallery = projectList.querySelector(`.gallery[data-project="${pi}"]`);
+  return {
+    p,
+    gallery,
+    view: gallery.querySelector('.view[data-kind="live"]'),
+    canvas: gallery.querySelector('.live-canvas'),
+    scrub: gallery.querySelector('[data-scrub]'),
+    read: gallery.querySelector('[data-read]'),
+    play: gallery.querySelector('[data-play] span'),
+    scene: null,
+    seen: false,
+    inView: false,
+    value: 0, // build progress shown, 0..1
+    tween: null,
+  };
+});
+
+function showValue(c) {
+  if (!c.scrub) return;
+  c.scrub.value = String(pct(c.value));
+  c.scrub.style.setProperty('--fill', `${c.value * 100}%`);
+  c.read.textContent = c.value >= 0.995 ? 'Finished' : `${STAGES[stageAt(c.value)].short} · ${pct(c.value)}%`;
+  if (c.p.state !== 'done') c.play.textContent = c.value >= 0.995 ? 'Back to today' : 'Watch it finish';
+  c.scene?.setProgress(c.value);
+}
+
+function buildTo(c, to, from = c.value) {
+  if (reducedMotion) {
+    c.value = to;
+    c.tween = null;
+    showValue(c);
+    return;
+  }
+  c.tween = { from, to, t0: performance.now(), dur: 900 + Math.abs(to - from) * 5200 };
+  loopCards();
+}
+
+let cardsRaf = 0;
+function loopCards() {
+  if (cardsRaf) return;
+  const step = (now) => {
+    cardsRaf = 0;
+    let busy = false;
+    live.forEach((c) => {
+      if (!c.tween) return;
+      const k = Math.min(1, (now - c.tween.t0) / c.tween.dur);
+      c.value = c.tween.from + (c.tween.to - c.tween.from) * easeInOut(k);
+      if (k >= 1) c.tween = null;
+      else busy = true;
+      showValue(c);
+    });
+    if (busy) cardsRaf = requestAnimationFrame(step);
+  };
+  cardsRaf = requestAnimationFrame(step);
+}
+
+function syncActive(c) {
+  c.scene?.setActive(c.inView && !c.view.hidden);
+}
+
+function makeScene(c) {
+  if (c.scene || !c.canvas) return;
+  try {
+    c.scene = createConstructionScene(c.canvas, { reducedMotion, floors: c.p.floors, viewer: true });
+    c.view.classList.add('is-live');
+    showValue(c);
+    syncActive(c);
+  } catch (err) {
+    // No WebGL: the first render stands in, without the controls.
+    c.view.classList.add('no-webgl');
+    c.canvas.remove();
+    c.canvas = null;
+  }
+}
+
+function dropScene(c) {
+  if (!c.scene) return;
+  c.scene.dispose();
+  c.scene = null;
+  c.view.classList.remove('is-live');
+  // A canvas whose WebGL context was released can't get a new one, so put in a fresh canvas.
+  const fresh = c.canvas.cloneNode(false);
+  c.canvas.replaceWith(fresh);
+  c.canvas = fresh;
+}
+
+if (!isShot) {
+  const byGallery = (el) => live.find((c) => c.gallery === el);
+  const nearObs = new IntersectionObserver(
+    (entries) =>
+      entries.forEach((e) => {
+        const c = byGallery(e.target);
+        if (e.isIntersecting) makeScene(c);
+        else dropScene(c);
+      }),
+    { rootMargin: '500px 0px' },
+  );
+  const viewObs = new IntersectionObserver(
+    (entries) =>
+      entries.forEach((e) => {
+        const c = byGallery(e.target);
+        c.inView = e.isIntersecting;
+        if (e.intersectionRatio >= 0.35 && !c.seen) {
+          c.seen = true;
+          buildTo(c, c.p.p3d, 0);
+        }
+        syncActive(c);
+      }),
+    { threshold: [0, 0.35] },
+  );
+  live.forEach((c) => {
+    nearObs.observe(c.gallery);
+    viewObs.observe(c.gallery);
+  });
+}
+
+projectList.addEventListener('input', (e) => {
+  if (!e.target.matches('[data-scrub]')) return;
+  const c = live[Number(e.target.dataset.scrub)];
+  c.tween = null;
+  c.seen = true;
+  c.value = Number(e.target.value) / 100;
+  showValue(c);
+});
+
+projectList.addEventListener('keydown', (e) => {
+  if (!e.target.matches('.live-canvas') || (e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')) return;
+  e.preventDefault();
+  live.find((c) => c.canvas === e.target)?.scene?.turn(e.key === 'ArrowLeft' ? 15 : -15);
+});
+
+projectList.addEventListener('click', (e) => {
+  const play = e.target.closest('[data-play]');
+  if (play) {
+    const c = live[Number(play.dataset.play)];
+    c.seen = true;
+    if (c.p.state === 'done') buildTo(c, 1, 0); // replay from bare ground
+    else buildTo(c, c.value >= 0.995 ? c.p.p3d : 1); // today -> finished -> back to today
+    return;
+  }
   const btn = e.target.closest('.thumb');
   if (!btn) return;
   const gallery = btn.closest('.gallery');
-  const p = projects[Number(gallery.dataset.project)];
+  const pi = Number(gallery.dataset.project);
   const i = Number(btn.dataset.view);
   gallery.querySelectorAll('.view').forEach((v, k) => (v.hidden = k !== i));
   gallery.querySelectorAll('.thumb').forEach((b, k) => b.setAttribute('aria-pressed', String(k === i)));
-  gallery.querySelector('.view-caption').textContent = views(p)[i].caption;
+  gallery.querySelector('.view-caption').textContent = views(projects[pi])[i].caption;
+  syncActive(live[pi]);
 });
 
 /* ---------- Homes table ---------- */

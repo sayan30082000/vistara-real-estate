@@ -10,7 +10,11 @@ a finished, lit building at dusk, with one headline per construction stage.
 
 - **Hero:** scroll-driven 3D build in five stages (site preparation, foundation, structure,
   facade, handover), with a timeline you can scrub or click.
-- **Our buildings:** three projects with 3D renders, a front elevation drawing and their progress.
+- **Our buildings:** a dark showroom of three projects. Each opens on a live 3D model of that
+  building (its own floor count) that flies in, circles slowly and can be dragged to turn. As
+  the card scrolls into view the building goes up to where it is today; a slider runs the
+  build, and a button replays it or shows it finished. Renders and a front elevation drawing
+  are in the thumbnails. The model is only made while its card is near the screen.
 - **Homes for sale at Hillcrest:** filterable list with prices and an "Ask to see" link.
 - **How buying works:** four steps and the payment schedule.
 - **Book a site visit:** form with validation.
@@ -60,4 +64,5 @@ The 3D renders live in `public/renders/` and are made by `node scripts/render-st
 
 - Hero headline per stage: `STORY` in `src/main.js`.
 - Stage names on the timeline: `STAGES` in `src/scene.js`.
-- Projects and homes: `projects` and `homes` in `src/main.js`.
+- Projects and homes: `projects` and `homes` in `src/main.js`. A project's `p3d` is where its
+  live 3D build stops (0 bare ground, 1 finished at dusk).
