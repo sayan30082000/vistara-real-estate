@@ -1,5 +1,6 @@
 /*
- * Renders the stills in public/renders from the hero's 3D scene.
+ * Renders the stills in public/renders from the hero's 3D scene, with each project's own design
+ * (src/showcase.js) standing in for the hero building.
  *
  *   1. npm run dev -- --port 5196
  *   2. node scripts/render-stills.mjs            (all shots)
@@ -22,14 +23,16 @@ const WAIT = Number(process.env.WAIT) || 120000; // max time for the scene to se
 const W = 1600;
 const H = 1200;
 
-// cam = azimuth°, elevation°, distance, look-at height. light: 0 day, 1 blue hour. build: 0..1.
+// cam = azimuth°, elevation°, distance, look-at height. light: 0 day, 1 blue hour. build: 0..1 (the site).
+// model/bays/seed: the project's own design from src/showcase.js (same as its 3D card); mbuild: share
+// of its floors built.
 const SHOTS = [
-  { name: 'riverside-dusk', floors: 8, build: 1, light: 1, cam: [26, 7, 46, 6.2], fov: 34 },
-  { name: 'riverside-day', floors: 8, build: 1, light: 0, cam: [-36, 9, 44, 6.6], fov: 34 },
-  { name: 'riverside-detail', floors: 8, build: 1, light: 1, cam: [12, 4, 26, 6.6], fov: 30 },
-  { name: 'hillcrest-now', floors: 12, build: 0.47, light: 0, cam: [32, 16, 58, 8.5], fov: 34 },
-  { name: 'hillcrest-finished', floors: 12, build: 1, light: 1, cam: [22, 8, 58, 9.2], fov: 34 },
-  { name: 'orchard-finished', floors: 6, build: 1, light: 0, cam: [28, 11, 40, 5], fov: 34 },
+  { name: 'riverside-dusk', floors: 8, model: 'penthouse', bays: 6, seed: 1, build: 1, light: 1, cam: [26, 7, 46, 6.2], fov: 34 },
+  { name: 'riverside-day', floors: 8, model: 'penthouse', bays: 6, seed: 1, build: 1, light: 0, cam: [-36, 9, 44, 6.6], fov: 34 },
+  { name: 'riverside-detail', floors: 8, model: 'penthouse', bays: 6, seed: 1, build: 1, light: 1, cam: [12, 4, 26, 6.6], fov: 30 },
+  { name: 'hillcrest-now', floors: 12, model: 'tower', bays: 7, seed: 2, mbuild: 0.64, build: 0.47, light: 0, cam: [32, 16, 58, 8.5], fov: 34 },
+  { name: 'hillcrest-finished', floors: 12, model: 'tower', bays: 7, seed: 2, build: 1, light: 1, cam: [22, 8, 58, 9.2], fov: 34 },
+  { name: 'orchard-finished', floors: 6, model: 'terraced', bays: 5, seed: 3, build: 1, light: 0, cam: [28, 11, 40, 5], fov: 34 },
   { name: 'orchard-site', floors: 6, build: 0.03, light: 0, cam: [20, 34, 44, 1], fov: 34 },
 ];
 
@@ -52,6 +55,12 @@ async function render(shot) {
     cam: shot.cam.join(','),
     fov: shot.fov,
   });
+  if (shot.model) {
+    q.set('model', shot.model);
+    q.set('bays', shot.bays);
+    q.set('seed', shot.seed);
+    q.set('mbuild', shot.mbuild ?? 1);
+  }
   const port = 9400 + Math.floor(Math.random() * 500);
   const profile = join(tmpdir(), `vistara-render-${port}`);
   const proc = spawn(CHROME, [

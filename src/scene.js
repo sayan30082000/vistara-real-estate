@@ -7,6 +7,7 @@ import { GTAOPass } from 'three/examples/jsm/postprocessing/GTAOPass.js';
 import { OutputPass } from 'three/examples/jsm/postprocessing/OutputPass.js';
 import { ShaderPass } from 'three/examples/jsm/postprocessing/ShaderPass.js';
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
+import { makeBuilding, MODEL_FH } from './showcase.js';
 
 /* The construction timeline. `start` is a point on the 0..1 progress line. */
 export const STAGES = [
@@ -54,6 +55,9 @@ const num = (k) => (Q.has(k) && Q.get(k) !== '' && !Number.isNaN(Number(Q.get(k)
 const SHOT_CAM = Q.has('cam') ? Q.get('cam').split(',').map(Number) : null;
 const SHOT_LIGHT = num('light');
 const SHOT_FOV = num('fov');
+// Photo mode can put one of the project designs in place of the hero building (src/showcase.js):
+// model = penthouse | tower | terraced, bays = width in bays, mbuild = share of its floors built.
+const SHOT_MODEL = SHOT_CAM && Q.get('model');
 
 /* Building dimensions */
 const FLOORS = Math.round(Math.min(16, Math.max(4, num('floors') ?? 13)));
@@ -1144,6 +1148,16 @@ export function createConstructionScene(canvas, { reducedMotion = false } = {}) 
     cars.push(car);
   }
 
+  /* ---------- Photo mode: a project design in place of the hero building ---------- */
+  const swap = SHOT_MODEL
+    ? makeBuilding({ floors: FLOORS, bays: num('bays') ?? 6, shape: SHOT_MODEL, seed: num('seed') ?? 1, ghosts: false })
+    : null;
+  if (swap) {
+    swap.group.scale.setScalar(FH / MODEL_FH); // model floors to street-scale floors
+    swap.group.position.y = BASE;
+    scene.add(swap.group);
+  }
+
   /* ---------- Drone camera ---------- */
   // Flight path keyed to build progress: [p, azimuth deg, elevation deg, distance, look-at height]
   const FLIGHT = [
@@ -1335,6 +1349,18 @@ export function createConstructionScene(canvas, { reducedMotion = false } = {}) 
     tail.emissiveIntensity = night * 4;
     headL.emissiveIntensity = night * 5;
     if (bloom) bloom.strength = night * 0.45;
+
+    /* Photo mode: a project's own design stands in for the hero building */
+    if (swap) {
+      floors.forEach((f) => {
+        f.core.visible = false;
+        f.cols.forEach((c) => (c.visible = false));
+        f.slab.visible = false;
+      });
+      facades.forEach((g) => (g.visible = false));
+      scaffold.visible = roof.visible = crane.visible = false;
+      swap.update(num('mbuild') ?? 1, time, { glow: night * 0.4, still: true }); // bloom does the rest
+    }
 
     /* Traffic */
     cars.forEach((c) => {

@@ -60,7 +60,8 @@ photos: [
 - Only photos you own or have rights to publish.
 
 The 3D renders live in `public/renders/` and are made by `node scripts/render-stills.mjs`
-(with the dev server running on port 5196).
+(with the dev server running on port 5196). Each render puts that project's own design (the same
+one as its 3D model, from `src/showcase.js`) into the hero's street, sky and city.
 
 ## Changing the text
 

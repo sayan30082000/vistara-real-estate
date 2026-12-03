@@ -3,11 +3,15 @@ import { RoomEnvironment } from 'three/examples/jsm/environments/RoomEnvironment
 import { mergeGeometries } from 'three/examples/jsm/utils/BufferGeometryUtils.js';
 
 /*
- * Building models for "Our buildings": each project as an architect's scale model on a
- * turntable, not a copy of the hero scene. Progress p (0..1) is how many of its floors are
- * built: built floors are solid, the rest stand as an outline of the finished design.
- * A building under way has a bare concrete frame on its top floors and a tower crane; a
- * finished one has its roof, garden and lit windows.
+ * The three Vistara buildings, each with its own design.
+ *
+ * makeBuilding() builds one of them (floors, facade, roof, crane). It is used twice:
+ *   - createBuildingModel(): "Our buildings" cards, the building as an architect's scale model on
+ *     a turntable. Floors not built yet stand as an outline.
+ *   - the hero scene's photo mode (?model=...), so the stills in public/renders show the same
+ *     designs in the street, under the real sky.
+ * Progress p (0..1) is how many of its floors are built. A building under way has a bare concrete
+ * frame on its top floors and a tower crane; a finished one has its roof and lit windows.
  */
 
 const clamp01 = (x) => Math.min(1, Math.max(0, x));
@@ -30,6 +34,10 @@ const LOOKS = {
 };
 const GHOST = { done: '#e8e4da', building: '#f2a900', planned: '#6cb8ff' };
 
+export const MODEL_FH = 1; // floor to floor, in model units
+const BAY = 1.5;
+const DEPTH = 6.4;
+
 function mulberry32(seed) {
   return () => {
     seed |= 0;
@@ -40,33 +48,18 @@ function mulberry32(seed) {
   };
 }
 
-export function createBuildingModel(canvas, { floors: F, bays, shape = 'tower', state = 'done', seed = 1 }, { reducedMotion = false } = {}) {
+/*
+ * One building, standing on y = 0, front facing +z. `ghosts` draws the outline of floors not
+ * built yet (the scale model); photos leave it off.
+ */
+export function makeBuilding({ floors: F, bays, shape = 'tower', state = 'done', seed = 1, ghosts = true }) {
   const rand = mulberry32(seed * 977);
   const look = LOOKS[shape] ?? LOOKS.tower;
-
-  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
-  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
-  renderer.setClearColor(0x000000, 0);
-  renderer.shadowMap.enabled = true;
-  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
-  renderer.toneMapping = THREE.ACESFilmicToneMapping;
-  renderer.toneMappingExposure = 1.05;
-
-  const scene = new THREE.Scene();
-  const pmrem = new THREE.PMREMGenerator(renderer);
-  const room = new RoomEnvironment();
-  const envTex = pmrem.fromScene(room, 0.04).texture;
-  scene.environment = envTex;
-  scene.environmentIntensity = 0.45;
-  const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 300);
-
-  /* ---------- Sizes ---------- */
-  const FH = 1; // floor to floor
-  const BAY = 1.5;
+  const FH = MODEL_FH;
   const W = bays * BAY;
-  const D = 6.4;
+  const D = DEPTH;
   const H = F * FH;
-  const R = Math.hypot(W, D) / 2 + 2.8; // turntable radius
+  const group = new THREE.Group();
 
   // Footprint of each floor: [width, depth, z offset of its centre]
   function footprint(i) {
@@ -89,15 +82,13 @@ export function createBuildingModel(canvas, { floors: F, bays, shape = 'tower', 
     lit: std('#3a3226', { roughness: 0.2, metalness: 0.3, emissive: '#ffbf6e', emissiveIntensity: 0 }),
     rail: new THREE.MeshPhysicalMaterial({ color: '#cfe0e6', roughness: 0.05, transparent: true, opacity: 0.38, metalness: 0.1 }),
     crane: std('#f2a900', { roughness: 0.5 }),
-    trunk: std('#5b4636'),
     leaf: std('#4f7a4f', { roughness: 0.95, flatShading: true }),
-    plinth: std('#1b252c', { roughness: 0.45, metalness: 0.35 }),
   };
   const ghostColor = new THREE.Color(GHOST[state] ?? GHOST.done);
   const ghostLine = new THREE.LineBasicMaterial({ color: ghostColor, transparent: true, opacity: 0.75 });
   const ghostFill = new THREE.MeshBasicMaterial({ color: ghostColor, transparent: true, opacity: 0.05, depthWrite: false });
 
-  /* ---------- Geometry helpers: boxes merged per material ---------- */
+  /* ---------- Boxes merged per material ---------- */
   function boxes() {
     const parts = new Map();
     return {
@@ -108,24 +99,218 @@ export function createBuildingModel(canvas, { floors: F, bays, shape = 'tower', 
         parts.get(mat).push(g);
       },
       build() {
-        const group = new THREE.Group();
+        const out = new THREE.Group();
         parts.forEach((geos, mat) => {
           const mesh = new THREE.Mesh(mergeGeometries(geos), mat);
           mesh.castShadow = mat !== M.rail;
           mesh.receiveShadow = true;
-          group.add(mesh);
+          out.add(mesh);
           geos.forEach((g) => g.dispose());
         });
-        return group;
+        return out;
       },
     };
   }
 
-  /* ---------- Turntable ---------- */
+  /* ---------- Floors ---------- */
+  const floorObjs = [];
+  for (let i = 0; i < F; i++) {
+    const [w, d, z] = footprint(i);
+    const root = new THREE.Group(); // slab and frame: drops into place as it is built
+    const fb = boxes();
+    fb.add(M.slab, w + 0.3, 0.14, d + 0.3, 0, 0, z);
+    const nx = Math.round(w / BAY);
+    const nz = Math.max(2, Math.round(d / 2.2));
+    for (let b = 0; b <= nx; b++) {
+      const x = -w / 2 + (b * w) / nx;
+      fb.add(M.frame, 0.16, FH - 0.14, 0.16, x, 0.14, z + d / 2 - 0.12);
+      fb.add(M.frame, 0.16, FH - 0.14, 0.16, x, 0.14, z - d / 2 + 0.12);
+    }
+    fb.add(M.frame, 1.4, FH - 0.14, 1.6, 0, 0.14, z); // stair and lift core
+    root.add(fb.build());
+
+    // Facade skin: grows up the floor once the frame above it is in.
+    const sb = boxes();
+    const hh = FH - 0.14;
+    sb.add(M.wall, w - 0.5, hh, d - 0.7, 0, 0.14, z);
+    const pane = (mat, pw, x, zz, along) =>
+      along ? sb.add(mat, pw, hh - 0.22, 0.06, x, 0.25, zz) : sb.add(mat, 0.06, hh - 0.22, pw, x, 0.25, zz);
+    for (let b = 0; b < nx; b++) {
+      const x = -w / 2 + ((b + 0.5) * w) / nx;
+      pane(rand() < 0.42 ? M.lit : M.glass, w / nx - 0.32, x, z + d / 2 - 0.33, true);
+      pane(rand() < 0.42 ? M.lit : M.glass, w / nx - 0.32, x, z - d / 2 + 0.33, true);
+    }
+    for (let b = 0; b < nz; b++) {
+      const zz = z - d / 2 + ((b + 0.5) * d) / nz;
+      if (b === nz - 1 && shape === 'tower') {
+        sb.add(M.glass, 0.06, hh, d / nz - 0.1, w / 2 - 0.23, 0.14, zz); // glass corner
+      } else {
+        pane(rand() < 0.42 ? M.lit : M.glass, d / nz - 0.5, w / 2 - 0.23, zz, false);
+      }
+      pane(rand() < 0.42 ? M.lit : M.glass, d / nz - 0.5, -w / 2 + 0.23, zz, false);
+    }
+    // Fins on the long faces
+    for (let b = 0; b <= nx; b++) {
+      const x = -w / 2 + (b * w) / nx;
+      sb.add(M.fin, 0.16, hh, 0.55, x, 0.14, z + d / 2 + 0.05);
+      sb.add(M.fin, 0.16, hh, 0.4, x, 0.14, z - d / 2 - 0.02);
+    }
+    // Balcony glass along the front (and a white band on the tower)
+    sb.add(M.rail, w + 0.1, 0.42, 0.04, 0, 0.14, z + d / 2 + 0.3);
+    if (shape === 'tower') sb.add(M.slab, w + 0.5, 0.08, 0.5, 0, 0.06, z + d / 2 + 0.1);
+    const skin = sb.build();
+
+    const holder = new THREE.Group();
+    holder.position.y = i * FH;
+    holder.add(root, skin);
+    group.add(holder);
+
+    // Outline of the finished floor, shown until the floor is built.
+    let ghost = null;
+    if (ghosts) {
+      const ghostGeo = new THREE.BoxGeometry(w, FH, d);
+      ghostGeo.translate(0, FH / 2, z);
+      ghost = new THREE.Group();
+      ghost.add(new THREE.LineSegments(new THREE.EdgesGeometry(ghostGeo), ghostLine));
+      ghost.add(new THREE.Mesh(ghostGeo, ghostFill));
+      ghost.position.y = i * FH;
+      group.add(ghost);
+    }
+    floorObjs.push({ root, skin, ghost });
+  }
+
+  /* ---------- Roof ---------- */
+  const rb = boxes();
+  {
+    const [w, d, z] = footprint(F - 1);
+    rb.add(M.slab, w + 0.3, 0.14, d + 0.3, 0, 0, z);
+    rb.add(M.wall, w + 0.3, 0.35, 0.1, 0, 0.14, z + d / 2 + 0.1);
+    rb.add(M.wall, w + 0.3, 0.35, 0.1, 0, 0.14, z - d / 2 - 0.1);
+    rb.add(M.wall, 0.1, 0.35, d + 0.3, w / 2 + 0.1, 0.14, z);
+    rb.add(M.wall, 0.1, 0.35, d + 0.3, -w / 2 - 0.1, 0.14, z);
+    rb.add(M.frame, 1.6, 0.8, 1.8, -w / 4, 0.14, z - 0.3); // plant room
+    if (shape === 'tower') {
+      const nx = Math.round(w / BAY);
+      for (let b = 0; b <= nx; b++) rb.add(M.fin, 0.16, 1.1, 0.55, -w / 2 + (b * w) / nx, 0.14, z + d / 2 + 0.05);
+    }
+  }
+  const roof = rb.build();
+  roof.position.y = H;
+  group.add(roof);
+
+  // Terrace planters on set-back floors (penthouse and terraced shapes)
+  const planters = new THREE.Group();
+  for (let i = 1; i < F; i++) {
+    const [, dPrev, zPrev] = footprint(i - 1);
+    const [, d, z] = footprint(i);
+    const gap = zPrev + dPrev / 2 - (z + d / 2);
+    if (gap < 0.6) continue;
+    const box = new THREE.Mesh(new THREE.BoxGeometry(W - 0.6, 0.25, 0.4), M.leaf);
+    box.position.set(0, i * FH + 0.27, z + d / 2 + gap - 0.35);
+    box.castShadow = true;
+    planters.add(box);
+  }
+  group.add(planters);
+
+  /* ---------- Tower crane (while it is being built) ---------- */
+  const crane = new THREE.Group();
+  const mast = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1, 0.32), M.crane);
+  mast.geometry.translate(0, 0.5, 0);
+  mast.castShadow = true;
+  const jibs = new THREE.Group();
+  const jib = new THREE.Mesh(new THREE.BoxGeometry(W * 0.9, 0.22, 0.24), M.crane);
+  jib.position.x = -W * 0.45 + 0.6;
+  const counter = new THREE.Mesh(new THREE.BoxGeometry(2, 0.22, 0.24), M.crane);
+  counter.position.x = 1.1;
+  const weight = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.5, 0.5), M.frame);
+  weight.position.set(1.8, -0.3, 0);
+  const cab = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), M.wall);
+  cab.position.set(0, -0.25, 0.3);
+  const hook = new THREE.Mesh(new THREE.BoxGeometry(0.02, 1.6, 0.02), M.frame);
+  hook.position.set(-W * 0.5, -0.8, 0);
+  [jib, counter, weight, cab].forEach((m) => (m.castShadow = true));
+  jibs.add(jib, counter, weight, cab, hook);
+  crane.add(mast, jibs);
+  crane.position.set(W / 2 + 1.1, 0, -D / 2 - 0.5);
+  group.add(crane);
+
+  /*
+   * p: share of floors built. glow: lit windows, 0..1 (defaults to "on once finished").
+   * still: no crane swing (photos).
+   */
+  function update(p, time, { glow, still = false } = {}) {
+    const built = p * F;
+    const finish = smooth(0.9, 1, p); // roof and lights come with the last floors
+    const skinFloors = built - 2 + 2 * smooth(0.86, 1, p); // facade runs two floors behind the frame
+    floorObjs.forEach(({ root, skin, ghost }, i) => {
+      const k = clamp01(built - i);
+      root.visible = k > 0.001;
+      root.position.y = (1 - easeOut(k)) * 1.6;
+      root.scale.setScalar(lerp(0.96, 1, k));
+      const s = clamp01(skinFloors - i);
+      skin.visible = s > 0.001;
+      skin.scale.y = Math.max(0.001, easeOut(s));
+      if (ghost) ghost.visible = k < 0.999;
+    });
+    ghostLine.opacity = 0.75 * (1 - finish * 0.6);
+    roof.visible = finish > 0.001;
+    roof.scale.setScalar(Math.max(0.001, easeOut(finish)));
+    planters.visible = finish > 0.3;
+    M.lit.emissiveIntensity = (glow ?? finish) * 1.6;
+
+    const craneK = smooth(0.0, 0.06, p) * (1 - smooth(0.9, 0.97, p));
+    crane.visible = craneK > 0.01;
+    crane.scale.setScalar(Math.max(0.01, craneK));
+    const mastH = Math.max(3, built * FH + 2.2);
+    mast.scale.y = mastH;
+    jibs.position.y = mastH;
+    jibs.rotation.y = still ? 0.6 : 0.6 + Math.sin(time * 0.25) * 0.7;
+    return finish;
+  }
+
+  function dispose() {
+    group.traverse((o) => o.geometry?.dispose());
+    Object.values(M).forEach((m) => m.dispose());
+    ghostLine.dispose();
+    ghostFill.dispose();
+  }
+
+  return { group, update, dispose, width: W, depth: D, height: H, leaf: M.leaf };
+}
+
+/* ---------- The scale model on a turntable ("Our buildings" cards) ---------- */
+export function createBuildingModel(canvas, { floors: F, bays, shape = 'tower', state = 'done', seed = 1 }, { reducedMotion = false } = {}) {
+  const rand = mulberry32(seed * 131);
+
+  const renderer = new THREE.WebGLRenderer({ canvas, antialias: true, alpha: true, powerPreference: 'high-performance' });
+  renderer.setPixelRatio(Math.min(window.devicePixelRatio, 2));
+  renderer.setClearColor(0x000000, 0);
+  renderer.shadowMap.enabled = true;
+  renderer.shadowMap.type = THREE.PCFSoftShadowMap;
+  renderer.toneMapping = THREE.ACESFilmicToneMapping;
+  renderer.toneMappingExposure = 1.05;
+
+  const scene = new THREE.Scene();
+  const pmrem = new THREE.PMREMGenerator(renderer);
+  const room = new RoomEnvironment();
+  const envTex = pmrem.fromScene(room, 0.04).texture;
+  scene.environment = envTex;
+  scene.environmentIntensity = 0.45;
+  const camera = new THREE.PerspectiveCamera(30, 1, 0.1, 300);
+
+  const building = makeBuilding({ floors: F, bays, shape, state, seed });
+  const W = building.width;
+  const D = building.depth;
+  const H = building.height;
+  const R = Math.hypot(W, D) / 2 + 2.8; // turntable radius
+
   const model = new THREE.Group();
   scene.add(model);
+  model.add(building.group);
 
-  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(R, R + 0.18, 0.55, 96), M.plinth);
+  /* ---------- Turntable ---------- */
+  const plinthMat = new THREE.MeshStandardMaterial({ color: '#1b252c', roughness: 0.45, metalness: 0.35 });
+  const plinth = new THREE.Mesh(new THREE.CylinderGeometry(R, R + 0.18, 0.55, 96), plinthMat);
   plinth.position.y = -0.275;
   plinth.receiveShadow = true;
   model.add(plinth);
@@ -178,118 +363,22 @@ export function createBuildingModel(canvas, { floors: F, bays, shape = 'tower', 
   const siteTex = new THREE.CanvasTexture(site);
   siteTex.colorSpace = THREE.SRGBColorSpace;
   siteTex.anisotropy = renderer.capabilities.getMaxAnisotropy();
-  const top = new THREE.Mesh(new THREE.CircleGeometry(R - 0.06, 96), new THREE.MeshStandardMaterial({ map: siteTex, roughness: 0.95 }));
+  const topMat = new THREE.MeshStandardMaterial({ map: siteTex, roughness: 0.95 });
+  const top = new THREE.Mesh(new THREE.CircleGeometry(R - 0.06, 96), topMat);
   top.rotation.x = -Math.PI / 2;
   top.position.y = 0.002;
   top.receiveShadow = true;
   model.add(top);
 
-  const ring = new THREE.Mesh(
-    new THREE.TorusGeometry(R + 0.1, 0.03, 8, 160),
-    new THREE.MeshBasicMaterial({ color: planned ? '#6cb8ff' : '#f2a900' }),
-  );
+  const ringMat = new THREE.MeshBasicMaterial({ color: planned ? '#6cb8ff' : '#f2a900' });
+  const ring = new THREE.Mesh(new THREE.TorusGeometry(R + 0.1, 0.03, 8, 160), ringMat);
   ring.rotation.x = Math.PI / 2;
   ring.position.y = -0.04;
   model.add(ring);
 
-  /* ---------- Floors ---------- */
-  const floorObjs = [];
-  for (let i = 0; i < F; i++) {
-    const [w, d, z] = footprint(i);
-    const root = new THREE.Group(); // slab and frame: drops into place as it is built
-    const fb = boxes();
-    fb.add(M.slab, w + 0.3, 0.14, d + 0.3, 0, 0, z);
-    const nx = Math.round(w / BAY);
-    const nz = Math.max(2, Math.round(d / 2.2));
-    for (let b = 0; b <= nx; b++) {
-      const x = -w / 2 + (b * w) / nx;
-      fb.add(M.frame, 0.16, FH - 0.14, 0.16, x, 0.14, z + d / 2 - 0.12);
-      fb.add(M.frame, 0.16, FH - 0.14, 0.16, x, 0.14, z - d / 2 + 0.12);
-    }
-    fb.add(M.frame, 1.4, FH - 0.14, 1.6, 0, 0.14, z); // stair and lift core
-    root.add(fb.build());
-
-    // Facade skin: grows up the floor once the frame above it is in.
-    const sb = boxes();
-    const hh = FH - 0.14;
-    sb.add(M.wall, w - 0.5, hh, d - 0.7, 0, 0.14, z);
-    const pane = (mat, pw, x, zz, along) =>
-      along ? sb.add(mat, pw, hh - 0.22, 0.06, x, 0.25, zz) : sb.add(mat, 0.06, hh - 0.22, pw, x, 0.25, zz);
-    for (let b = 0; b < nx; b++) {
-      const x = -w / 2 + ((b + 0.5) * w) / nx;
-      pane(rand() < 0.42 ? M.lit : M.glass, w / nx - 0.32, x, z + d / 2 - 0.33, true);
-      pane(rand() < 0.42 ? M.lit : M.glass, w / nx - 0.32, x, z - d / 2 + 0.33, true);
-    }
-    for (let b = 0; b < nz; b++) {
-      const zz = z - d / 2 + ((b + 0.5) * d) / nz;
-      if (b === nz - 1 && shape === 'tower') {
-        sb.add(M.glass, 0.06, hh, d / nz - 0.1, w / 2 - 0.23, 0.14, zz); // glass corner
-      } else {
-        pane(rand() < 0.42 ? M.lit : M.glass, d / nz - 0.5, w / 2 - 0.23, zz, false);
-      }
-      pane(rand() < 0.42 ? M.lit : M.glass, d / nz - 0.5, -w / 2 + 0.23, zz, false);
-    }
-    // Fins on the long faces
-    for (let b = 0; b <= nx; b++) {
-      const x = -w / 2 + (b * w) / nx;
-      sb.add(M.fin, 0.16, hh, 0.55, x, 0.14, z + d / 2 + 0.05);
-      sb.add(M.fin, 0.16, hh, 0.4, x, 0.14, z - d / 2 - 0.02);
-    }
-    // Balcony glass along the front (and a white band on the tower)
-    sb.add(M.rail, w + 0.1, 0.42, 0.04, 0, 0.14, z + d / 2 + 0.3);
-    if (shape === 'tower') sb.add(M.slab, w + 0.5, 0.08, 0.5, 0, 0.06, z + d / 2 + 0.1);
-    const skin = sb.build();
-
-    // Outline of the finished floor, shown until the floor is built.
-    const ghostGeo = new THREE.BoxGeometry(w, FH, d);
-    ghostGeo.translate(0, FH / 2, z);
-    const ghost = new THREE.Group();
-    ghost.add(new THREE.LineSegments(new THREE.EdgesGeometry(ghostGeo), ghostLine));
-    ghost.add(new THREE.Mesh(ghostGeo, ghostFill));
-    ghost.position.y = i * FH;
-
-    const holder = new THREE.Group();
-    holder.position.y = i * FH;
-    holder.add(root, skin);
-    model.add(holder, ghost);
-    floorObjs.push({ root, skin, ghost });
-  }
-
-  /* ---------- Roof ---------- */
-  const rb = boxes();
-  {
-    const [w, d, z] = footprint(F - 1);
-    rb.add(M.slab, w + 0.3, 0.14, d + 0.3, 0, 0, z);
-    rb.add(M.wall, w + 0.3, 0.35, 0.1, 0, 0.14, z + d / 2 + 0.1);
-    rb.add(M.wall, w + 0.3, 0.35, 0.1, 0, 0.14, z - d / 2 - 0.1);
-    rb.add(M.wall, 0.1, 0.35, d + 0.3, w / 2 + 0.1, 0.14, z);
-    rb.add(M.wall, 0.1, 0.35, d + 0.3, -w / 2 - 0.1, 0.14, z);
-    rb.add(M.frame, 1.6, 0.8, 1.8, -w / 4, 0.14, z - 0.3); // plant room
-    if (shape === 'tower') {
-      const nx = Math.round(w / BAY);
-      for (let b = 0; b <= nx; b++) rb.add(M.fin, 0.16, 1.1, 0.55, -w / 2 + (b * w) / nx, 0.14, z + d / 2 + 0.05);
-    }
-  }
-  const roof = rb.build();
-  roof.position.y = H;
-  model.add(roof);
-
-  // Terrace planters on set-back floors (penthouse and terraced shapes)
-  const planters = new THREE.Group();
-  for (let i = 1; i < F; i++) {
-    const [, dPrev, zPrev] = footprint(i - 1);
-    const [, d, z] = footprint(i);
-    const gap = zPrev + dPrev / 2 - (z + d / 2);
-    if (gap < 0.6) continue;
-    const box = new THREE.Mesh(new THREE.BoxGeometry(W - 0.6, 0.25, 0.4), M.leaf);
-    box.position.set(0, i * FH + 0.27, z + d / 2 + gap - 0.35);
-    box.castShadow = true;
-    planters.add(box);
-  }
-  model.add(planters);
-
   /* ---------- Trees on the plot ---------- */
   const trees = [];
+  const trunkMat = new THREE.MeshStandardMaterial({ color: '#5b4636', roughness: 0.75 });
   const treeGeo = new THREE.IcosahedronGeometry(0.55, 0);
   const trunkGeo = new THREE.CylinderGeometry(0.05, 0.07, 0.6, 6);
   for (let k = 0; k < 14; k++) {
@@ -299,9 +388,9 @@ export function createBuildingModel(canvas, { floors: F, bays, shape = 'tower', 
     const z = Math.sin(a) * r;
     if (Math.abs(x) < 1.2 && z > 0) continue; // keep the entrance path clear
     const t = new THREE.Group();
-    const trunk = new THREE.Mesh(trunkGeo, M.trunk);
+    const trunk = new THREE.Mesh(trunkGeo, trunkMat);
     trunk.position.y = 0.3;
-    const crown = new THREE.Mesh(treeGeo, M.leaf);
+    const crown = new THREE.Mesh(treeGeo, building.leaf);
     crown.position.y = 0.85;
     crown.scale.set(1, 1.15, 1);
     crown.rotation.y = rand() * 3;
@@ -313,28 +402,6 @@ export function createBuildingModel(canvas, { floors: F, bays, shape = 'tower', 
     model.add(t);
     trees.push(t);
   }
-
-  /* ---------- Tower crane (while it is being built) ---------- */
-  const crane = new THREE.Group();
-  const mast = new THREE.Mesh(new THREE.BoxGeometry(0.32, 1, 0.32), M.crane);
-  mast.geometry.translate(0, 0.5, 0);
-  mast.castShadow = true;
-  const jibs = new THREE.Group();
-  const jib = new THREE.Mesh(new THREE.BoxGeometry(W * 0.9, 0.22, 0.24), M.crane);
-  jib.position.x = -W * 0.45 + 0.6;
-  const counter = new THREE.Mesh(new THREE.BoxGeometry(2, 0.22, 0.24), M.crane);
-  counter.position.x = 1.1;
-  const weight = new THREE.Mesh(new THREE.BoxGeometry(0.6, 0.5, 0.5), M.frame);
-  weight.position.set(1.8, -0.3, 0);
-  const cab = new THREE.Mesh(new THREE.BoxGeometry(0.4, 0.4, 0.4), M.wall);
-  cab.position.set(0, -0.25, 0.3);
-  const hook = new THREE.Mesh(new THREE.BoxGeometry(0.02, 1.6, 0.02), M.frame);
-  hook.position.set(-W * 0.5, -0.8, 0);
-  [jib, counter, weight, cab].forEach((m) => (m.castShadow = true));
-  jibs.add(jib, counter, weight, cab, hook);
-  crane.add(mast, jibs);
-  crane.position.set(W / 2 + 1.1, 0, -D / 2 - 0.5);
-  model.add(crane);
 
   /* ---------- Light ---------- */
   scene.add(new THREE.HemisphereLight('#dfe7ef', '#20262b', 0.55));
@@ -401,39 +468,12 @@ export function createBuildingModel(canvas, { floors: F, bays, shape = 'tower', 
   /* ---------- Update ---------- */
   let progress = 0;
   function update(time, dt) {
-    const p = progress;
-    const built = p * F;
-    const finish = smooth(0.9, 1, p); // roof, garden and lights come with the last floors
-    const skinFloors = built - 2 + 2 * smooth(0.86, 1, p); // facade runs two floors behind the frame
-
-    floorObjs.forEach(({ root, skin, ghost }, i) => {
-      const k = clamp01(built - i);
-      root.visible = k > 0.001;
-      root.position.y = (1 - easeOut(k)) * 1.6;
-      root.scale.setScalar(lerp(0.96, 1, k));
-      const s = clamp01(skinFloors - i);
-      skin.visible = s > 0.001;
-      skin.scale.y = Math.max(0.001, easeOut(s));
-      ghost.visible = k < 0.999;
-    });
-    ghostLine.opacity = 0.75 * (1 - finish * 0.6);
-    roof.visible = finish > 0.001;
-    roof.scale.setScalar(Math.max(0.001, easeOut(finish)));
-    planters.visible = finish > 0.3;
-    M.lit.emissiveIntensity = finish * 1.6;
+    const finish = building.update(progress, time, { still: reducedMotion });
     trees.forEach((t) => {
       const k = easeOut(clamp01((finish - t.userData.d) * 1.2));
       t.visible = k > 0.01;
       t.scale.setScalar(Math.max(0.01, k * t.userData.s));
     });
-
-    const craneK = smooth(0.0, 0.06, p) * (1 - smooth(0.9, 0.97, p));
-    crane.visible = craneK > 0.01;
-    crane.scale.setScalar(Math.max(0.01, craneK));
-    const mastH = Math.max(3, built * FH + 2.2);
-    mast.scale.y = mastH;
-    jibs.position.y = mastH;
-    jibs.rotation.y = reducedMotion ? 0.6 : 0.6 + Math.sin(time * 0.25) * 0.7;
 
     // Turntable: fly in from high and far, then turn slowly; dragging turns it by hand.
     const intro = reducedMotion ? 1 : easeInOut(clamp01(time / 2.6));
@@ -450,7 +490,7 @@ export function createBuildingModel(canvas, { floors: F, bays, shape = 'tower', 
 
   let active = true;
   let raf = 0;
-  let prev = 0;
+  let elapsed = 0;
   const clock = new THREE.Clock();
   function frame() {
     raf = requestAnimationFrame(frame);
@@ -460,8 +500,8 @@ export function createBuildingModel(canvas, { floors: F, bays, shape = 'tower', 
     }
     // Real time drives the fly-in, so it takes the same time on a slow device; spin uses a capped step.
     const raw = clock.getDelta();
-    prev += Math.min(0.5, raw);
-    update(prev, Math.min(0.1, raw));
+    elapsed += Math.min(0.5, raw);
+    update(elapsed, Math.min(0.1, raw));
     renderer.render(scene, camera);
   }
   frame();
@@ -483,10 +523,9 @@ export function createBuildingModel(canvas, { floors: F, bays, shape = 'tower', 
       canvas.removeEventListener('pointermove', onMove);
       canvas.removeEventListener('pointerup', onUp);
       canvas.removeEventListener('pointercancel', onUp);
-      scene.traverse((o) => {
-        o.geometry?.dispose();
-      });
-      Object.values(M).forEach((m) => m.dispose());
+      building.dispose();
+      scene.traverse((o) => o.geometry?.dispose());
+      [plinthMat, topMat, ringMat, trunkMat].forEach((m) => m.dispose());
       siteTex.dispose();
       envTex.dispose();
       pmrem.dispose();
